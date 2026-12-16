@@ -40,7 +40,7 @@ const bar = await evaluate(`(() => {
   if (!group) return null;
   return [...group.querySelectorAll('.dsp-filter-btn')].map((b) => ({ label: (b.textContent||"").trim(), pressed: b.getAttribute("aria-pressed") }));
 })()`);
-check("看板有筛选条（全部/最近20/近半小时）", Array.isArray(bar) && bar.length === 3, bar);
+check("看板有筛选条（全部/最近20/近半小时/运行中/等我答/已归档）", Array.isArray(bar) && bar.length === 6, bar);
 
 // 起始状态归零：用 UI 点「全部会话」（筛选会存在本机，探针每次都从全量开始）
 await evaluate(`(() => {
@@ -93,6 +93,51 @@ await sleep(1200);
 const restored = await cardCount();
 check("点「全部会话」恢复全量", restored === all, { restored, all });
 
+// 4b) 「运行中」筛选：只留绿点会话；一个都没在跑时给明确空态
+await evaluate(`(() => {
+  const root = ${board};
+  const btn = [...root.querySelectorAll('.dsp-filter-btn')].find((b) => (b.textContent||"").indexOf("运行") >= 0);
+  if (btn) btn.click();
+  return Boolean(btn);
+})()`);
+await sleep(1500);
+const running = await evaluate(`(() => {
+  const root = ${board};
+  const cards = [...root.querySelectorAll('.dsp-card')];
+  const dots = cards.map((card) => { const d = card.querySelector('.dsp-dot'); return d ? d.className : ""; });
+  const empty = root.querySelector('.dsp-empty');
+  return { count: cards.length, allGreen: dots.every((c) => c.indexOf('dsp-dot--running') >= 0), empty: empty ? (empty.textContent||"").trim() : "" };
+})()`);
+check("点「运行中」后卡片全是绿点", Boolean(running) && running.allGreen, running);
+check("点「运行中」无会话时给空态提示", Boolean(running) && (running.count > 0 || running.empty === "当前没有正在运行的会话。"), running);
+
+// 4b2) 「等我答」筛选：只留挂交互卡片（黄点）的会话；没有待答时给明确空态
+await evaluate(`(() => {
+  const root = ${board};
+  const btn = [...root.querySelectorAll('.dsp-filter-btn')].find((b) => (b.textContent||"").indexOf("待答") >= 0);
+  if (btn) btn.click();
+  return Boolean(btn);
+})()`);
+await sleep(1500);
+const pendingCards = await evaluate(`(() => {
+  const root = ${board};
+  const cards = [...root.querySelectorAll('.dsp-card')];
+  const dots = cards.map((card) => { const d = card.querySelector('.dsp-dot'); return d ? d.className : ""; });
+  const empty = root.querySelector('.dsp-empty');
+  return { count: cards.length, allYellow: dots.every((c) => c.indexOf('dsp-dot--pending') >= 0), empty: empty ? (empty.textContent||"").trim() : "" };
+})()`);
+check("点「等我答」后卡片全是黄点", Boolean(pendingCards) && pendingCards.allYellow, pendingCards);
+check("点「等我答」无会话时给空态提示", Boolean(pendingCards) && (pendingCards.count > 0 || pendingCards.empty === "当前没有在等我回答的会话。"), pendingCards);
+
+// 4c) 回到全量，后面的右栏断言从干净状态开始
+await evaluate(`(() => {
+  const root = ${board};
+  const btn = [...root.querySelectorAll('.dsp-filter-btn')].find((b) => (b.textContent||"").indexOf("全部") >= 0);
+  if (btn) btn.click();
+  return Boolean(btn);
+})()`);
+await sleep(1200);
+
 // 5) 右栏筛选条存在（同一 store）
 await evaluate(`(() => { const c = document.querySelector('[data-dsh-plugin="session-panel"] .dsp-card:not(.is-current)'); if (c) c.click(); return Boolean(c); })()`);
 await sleep(2500);
@@ -108,7 +153,7 @@ const railBar = await evaluate(`(() => {
   const group = rail.querySelector('.dsp-filter');
   return group ? [...group.querySelectorAll('.dsp-filter-btn')].map((b) => (b.textContent||"").trim()) : null;
 })()`);
-check("右栏也有紧凑筛选条", Array.isArray(railBar) && railBar.length === 3, railBar);
+check("右栏也有紧凑筛选条", Array.isArray(railBar) && railBar.length === 6, railBar);
 
 // 6) 右栏点「20」→ 右栏卡片变 20
 await evaluate(`(() => {

@@ -68,15 +68,17 @@ const bundle = definition.factory((name) => {
 });
 
 //#region 数据
+/** 相对当前时间生成：自动收起按「最后活动超过 3 天」判断，写死的时间戳会全部命中。 */
+const NOW = Date.now();
 const listState = {
 	ids: ["s1", "s2", "s3", "s4", "s5", "sub1"],
 	byId: {
-		s1: { id: "s1", title: "甲", displayTitle: "甲", running: false, updatedAt: 1_000, retainedBy: { mainView: 1 } },
-		s2: { id: "s2", title: "乙", displayTitle: "乙", running: true, updatedAt: 3_000, retainedBy: {} },
-		s3: { id: "s3", title: "丙", displayTitle: "丙", running: false, updatedAt: 2_000, retainedBy: {} },
-		s4: { id: "s4", title: "", displayTitle: "", blank: true, running: false, updatedAt: 500, retainedBy: {} },
-		s5: { id: "s5", title: "戊", displayTitle: "戊", running: false, updatedAt: 700, retainedBy: {} },
-		sub1: { id: "sub1", title: "子代理", displayTitle: "子代理", origin: "subagent", running: false, updatedAt: 900, retainedBy: {} }
+		s1: { id: "s1", title: "甲", displayTitle: "甲", running: false, updatedAt: NOW - 3_000, retainedBy: { mainView: 1 } },
+		s2: { id: "s2", title: "乙", displayTitle: "乙", running: true, updatedAt: NOW - 1_000, retainedBy: {} },
+		s3: { id: "s3", title: "丙", displayTitle: "丙", running: false, updatedAt: NOW - 2_000, retainedBy: {} },
+		s4: { id: "s4", title: "", displayTitle: "", blank: true, running: false, updatedAt: NOW - 4_000, retainedBy: {} },
+		s5: { id: "s5", title: "戊", displayTitle: "戊", running: false, updatedAt: NOW - 3_500, retainedBy: {} },
+		sub1: { id: "sub1", title: "子代理", displayTitle: "子代理", origin: "subagent", running: false, updatedAt: NOW - 3_200, retainedBy: {} }
 	},
 	phase: "ready"
 };
@@ -162,6 +164,54 @@ assert.equal(
 );
 assert.equal(sessionRevealed.hiddenSessionCount, 1);
 
+// 自动收起：最后活动超过 3 天的会话默认不显示（可在「已隐藏」里恢复）
+const oldTs = Date.now() - 4 * 86_400_000;
+const staleState = {
+	...listState,
+	byId: {
+		...listState.byId,
+		s2: { ...listState.byId.s2, running: false, updatedAt: oldTs }
+	}
+};
+const autoModel = bundle.buildModel(staleState, workspaceState, []);
+assert.equal(autoModel.autoHiddenIds.has("s2"), true, "超过 3 天未活动的会话应进入自动收起集合");
+assert.equal(autoModel.autoHiddenCount, 1);
+assert.equal(autoModel.hiddenSessionCount, 1, "自动收起的会话也计入「已隐藏」总数");
+assert.deepEqual(autoModel.groups[0].sessionIds, ["s1"], "自动收起的会话默认不占卡片位");
+const autoRevealed = bundle.buildModel(staleState, workspaceState, [], undefined, { revealHidden: true });
+assert.equal(autoRevealed.groups[0].sessionIds.includes("s2"), true, "打开「已隐藏」后自动收起的会话要能显示");
+assert.equal(autoRevealed.autoHiddenIds.has("s2"), true, "展开时仍标记为自动收起（卡片上打「自动」标签）");
+const autoExempt = bundle.buildModel(staleState, workspaceState, [], undefined, { autoHideExemptIds: ["s2"] });
+assert.equal(autoExempt.groups[0].sessionIds.includes("s2"), true, "手动恢复过的会话不再自动收起");
+assert.equal(autoExempt.autoHiddenCount, 0);
+
+// 保护名单：当前会话、运行中、等我答的会话再久也不收起
+const staleProtected = {
+	...listState,
+	byId: {
+		...listState.byId,
+		s1: { ...listState.byId.s1, updatedAt: oldTs },
+		s2: { ...listState.byId.s2, updatedAt: oldTs }
+	}
+};
+const protectedModel = bundle.buildModel(staleProtected, workspaceState, []);
+assert.equal(protectedModel.groups[0].sessionIds.includes("s1"), true, "当前会话不自动收起");
+assert.equal(protectedModel.groups[0].sessionIds.includes("s2"), true, "宿主标为运行中的会话不自动收起");
+assert.equal(protectedModel.autoHiddenCount, 0);
+
+const stalePending = {
+	...listState,
+	byId: {
+		...listState.byId,
+		s2: { ...listState.byId.s2, running: false, updatedAt: oldTs }
+	}
+};
+const pendingAutoModel = bundle.buildModel(stalePending, workspaceState, [], undefined, {
+	statuses: new Map([["s2", { running: false, pendingInteraction: { requests: [] }, completionUnread: false }]])
+});
+assert.equal(pendingAutoModel.groups[0].sessionIds.includes("s2"), true, "等我回答的会话不自动收起");
+assert.equal(pendingAutoModel.autoHiddenCount, 0);
+
 // 视图筛选：全部 / 最近 N 个 / 近半小时有变化
 const filteredRecent = bundle.buildModel(listState, workspaceState, [], undefined, {
 	filterMode: "recentN"
@@ -176,10 +226,10 @@ assert.equal(filteredRecent.filterInfo.mode, "recentN");
 assert.equal(filteredRecent.filterInfo.total, 2, "筛选前总数要如实报出来");
 assert.equal(filteredRecent.filterInfo.shown, 2);
 
-// now = 3000 + 30 分钟，窗口起点正好落在 s2 的活动时间上：s2/s1 保留，更早的 s4/s3 落选
+// now = s2 的活动时间 + 30 分钟，窗口起点正好落在 s2 的活动时间上：s2/s1 保留，更早的 s4/s3 落选
 const filteredHalfHour = bundle.buildModel(listState, workspaceState, [], undefined, {
 	filterMode: "halfHour",
-	now: 3_000 + 30 * 60 * 1000
+	now: NOW - 1_000 + 30 * 60 * 1000
 });
 assert.deepEqual(
 	filteredHalfHour.groups.map((group) => group.sessionIds).flat(),
@@ -188,6 +238,46 @@ assert.deepEqual(
 );
 assert.equal(filteredHalfHour.filterInfo.total, 2);
 assert.equal(filteredHalfHour.filterInfo.shown, 2);
+
+// 运行中：只留宿主标为 running 的会话（s2）；当前会话即使没在跑也不保留
+const filteredRunning = bundle.buildModel(listState, workspaceState, [], undefined, {
+	filterMode: "running"
+});
+assert.deepEqual(
+	filteredRunning.groups.map((group) => group.sessionIds).flat(),
+	["s2"],
+	"运行中只留宿主标为 running 的会话"
+);
+assert.equal(filteredRunning.filterInfo.total, 2);
+assert.equal(filteredRunning.filterInfo.shown, 1);
+assert.equal(bundle.FILTER_RUNNING, "running");
+
+// 等我答：只留挂了交互卡片（pendingInteraction）的会话；没有待答时为空
+const pendingStatuses = new Map([
+	["s2", { running: false, pendingInteraction: { requests: [] }, completionUnread: false }],
+	["s1", { running: false, pendingInteraction: undefined, completionUnread: false }]
+]);
+const filteredPending = bundle.buildModel(listState, workspaceState, [], undefined, {
+	filterMode: "pending",
+	statuses: pendingStatuses
+});
+assert.deepEqual(
+	filteredPending.groups.map((group) => group.sessionIds).flat(),
+	["s2"],
+	"等我答只留 pendingInteraction 的会话"
+);
+assert.equal(filteredPending.filterInfo.total, 2);
+assert.equal(filteredPending.filterInfo.shown, 1);
+assert.equal(bundle.FILTER_PENDING, "pending");
+const filteredPendingEmpty = bundle.buildModel(listState, workspaceState, [], undefined, {
+	filterMode: "pending",
+	statuses: new Map()
+});
+assert.equal(
+	filteredPendingEmpty.groups.reduce((count, group) => count + group.sessionIds.length, 0),
+	0,
+	"没有任何会话在等我回答时要给空结果"
+);
 
 const filteredAll = bundle.buildModel(listState, workspaceState, [], undefined, { filterMode: "all" });
 assert.equal(
@@ -379,6 +469,31 @@ const currentFoot = kids(currentKids[1]);
 assert.equal(currentFoot[0].props.className, "dsp-dot dsp-dot--idle");
 assert.equal(kids(currentFoot[2])[0], "当前");
 
+// 自动收起的卡片：脚部带「自动」标签；面板里旧会话默认不占位、只算进「已隐藏」
+const autoCard = render({
+	type: cardElements[0].type,
+	props: { ...cardElements[0].props, isUserHidden: true, autoHidden: true }
+});
+const autoFoot = kids(kids(autoCard)[1]);
+assert.equal(kids(autoFoot[autoFoot.length - 1])[0], "自动", "自动收起的卡片脚部应打「自动」标签");
+
+const autoTree = bundle.SessionPanel({
+	openSession: () => {},
+	useSessions: (selector) => selector({
+		...listState,
+		byId: { ...listState.byId, s2: { ...listState.byId.s2, running: false, updatedAt: Date.now() - 4 * 86_400_000 } }
+	}),
+	useWorkspaces: (selector) => selector(workspaceState),
+	useSessionStatus: (selector) => selector(new Map())
+});
+const autoInner = kids(autoTree)[0];
+const autoTools = kids(kids(kids(autoInner)[0])[1]);
+assert.equal(
+	autoTools.some((element) => String((element.children && element.children[0]) || "").indexOf("已隐藏 1 个") >= 0),
+	true,
+	"头部应提示自动收起了 1 个会话"
+);
+
 // 卡片上有「隐藏」「归档」两个按钮，且隐藏只调面板回调、归档走宿主接口
 assert.equal(typeof groupElements[0].props.onHideSession, "function");
 assert.equal(typeof groupElements[0].props.onArchiveSession, "function");
@@ -520,4 +635,46 @@ floatButtonFace.toggleFloat();
 assert.equal(JSON.parse(windowStub.localStorage.getItem("dsh.session-panel.float.v1")).open, false);
 //#endregion
 
-console.log("smoke ok: 分组/状态/当前会话/注册/渲染/右侧栏/浮窗 全部通过");
+
+//#region 已归档页签
+// 归档视图的 id 要稳定：它被写进 localStorage 恢复选中态
+assert.equal(bundle.FILTER_ARCHIVED, "archived");
+assert.equal(typeof bundle.ArchivedBoard, "function", "归档看板应作为独立组件导出，便于单独验证");
+
+// 两个筛选条都要有入口：完整条用「已归档」，紧凑条用「归档」
+const fullBar = bundle.FilterBar({});
+const fullButtons = fullBar.children[0];
+const fullLabels = fullButtons.map((child) => child.children.join(""));
+assert.ok(fullLabels.includes("已归档"), "完整筛选条应包含「已归档」：" + fullLabels.join(" / "));
+assert.ok(fullLabels.includes("运行中"), "完整筛选条应包含「运行中」：" + fullLabels.join(" / "));
+assert.ok(fullLabels.includes("等我答"), "完整筛选条应包含「等我答」：" + fullLabels.join(" / "));
+const compactBar = bundle.FilterBar({ compact: true });
+const compactLabels = compactBar.children[0].map((child) => child.children.join(""));
+assert.ok(compactLabels.includes("归档"), "紧凑筛选条应包含「归档」：" + compactLabels.join(" / "));
+assert.ok(compactLabels.includes("运行"), "紧凑筛选条应包含「运行」：" + compactLabels.join(" / "));
+assert.ok(compactLabels.includes("待答"), "紧凑筛选条应包含「待答」：" + compactLabels.join(" / "));
+
+// 点一下切到归档视图，并把选择持久化
+const archivedTab = fullButtons.find((child) => child.children.join("") === "已归档");
+archivedTab.props.onClick();
+assert.equal(windowStub.localStorage.getItem("dsh.session-panel.filter.v1"), "archived", "选中归档视图应写进 localStorage");
+// 归位，免得影响后面的断言
+fullButtons.find((child) => child.children.join("") === "全部会话").props.onClick();
+
+// 归档看板第一帧：没有数据时给「正在读取归档目录…」，而不是空白
+const firstFrame = bundle.ArchivedBoard({});
+assert.equal(firstFrame.props.className, "dsp-archive");
+const summaryText = firstFrame.children[0].children[0].children.join("");
+assert.equal(summaryText, "正在读取归档目录…", "首帧应提示正在读取，而不是空白或报错");
+
+// 标题兜底与体积文案
+assert.equal(bundle.archivedTitle({ sessionId: "abcdef123456", title: "  改完的标题  " }), "改完的标题");
+assert.equal(bundle.archivedTitle({ sessionId: "abcdef123456", title: "" }), "会话 ef123456");
+assert.equal(bundle.archivedTitle({ sessionId: "abcdef123456" }), "会话 ef123456");
+assert.equal(bundle.formatBytes(0), "");
+assert.equal(bundle.formatBytes(512), "512 B");
+assert.equal(bundle.formatBytes(1536), "2 KB");
+assert.equal(bundle.formatBytes(3.5 * 1024 * 1024), "3.5 MB");
+//#endregion
+
+console.log("smoke ok: 分组/状态/当前会话/隐藏/自动收起/注册/渲染/右侧栏/浮窗/归档页签 全部通过");

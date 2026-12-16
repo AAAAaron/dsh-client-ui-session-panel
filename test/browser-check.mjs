@@ -128,7 +128,7 @@ const filterButtons = await evaluate(`(() => {
     perRoot: roots.map((r) => ({ cards: r.querySelectorAll(".dsp-card").length, filters: r.querySelectorAll(".dsp-filter").length }))
   };
 })()`);
-check("看板有筛选条", filterButtons.buttons ? filterButtons.buttons.length : 0, 3);
+check("看板有筛选条（全部/最近20/近半小时/运行中/等我答/已归档）", filterButtons.buttons ? filterButtons.buttons.length : 0, 6);
 const cardsBeforeFilter = await evaluate(
 	`document.querySelectorAll('[data-dsh-plugin="session-panel"] .dsp-card').length`
 );

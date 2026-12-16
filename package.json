@@ -1,8 +1,8 @@
 {
   "name": "dsh-client-ui-session-panel",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "DSH Web GUI 会话总览面板：按工作区分组列出全部会话，可折叠、可隐藏，点击即切换会话。只读。",
+  "description": "DSH Web GUI 会话总览面板：按工作区分组列出全部会话，可折叠、可隐藏，点击即切换会话；另有「已归档」页签，浏览并恢复宿主归档与脚本物理归档的会话。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

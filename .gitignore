@@ -1,0 +1,13 @@
+# 改动线上 profile 前的备份，和一次性验证用 profile 的归档：只留本机，不进 Git
+backup-profile-*/
+_归档_verify-profile_*/
+node_modules/
+
+# 仓库根 .gitignore 全局忽略 json / yml / png；本插件的清单、bundle patch 与验证截图
+# 是源码的一部分，在这里按目录重新放行。
+!package.json
+!cordis.patch.yml
+!docs/*.png
+
+# 筛选联调截图为本地测试产物
+/docs/running-filter*.png
