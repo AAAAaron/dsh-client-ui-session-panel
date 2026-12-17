@@ -185,6 +185,17 @@ const autoExempt = bundle.buildModel(staleState, workspaceState, [], undefined, 
 assert.equal(autoExempt.groups[0].sessionIds.includes("s2"), true, "手动恢复过的会话不再自动收起");
 assert.equal(autoExempt.autoHiddenCount, 0);
 
+// 从「已隐藏」里点开一条静置超过 3 天的会话：本机记的最后打开时间让它重新计时
+const reopened = bundle.buildModel(staleState, workspaceState, [], undefined, {
+	lastActive: { s2: Date.now() }
+});
+assert.equal(reopened.autoHiddenIds.has("s2"), false, "刚点开 / 对话过的会话要从这一刻重新计 3 天，不再自动收起");
+assert.equal(reopened.groups[0].sessionIds.includes("s2"), true);
+const reopenedLongAgo = bundle.buildModel(staleState, workspaceState, [], undefined, {
+	lastActive: { s2: Date.now() - 4 * 86_400_000 }
+});
+assert.equal(reopenedLongAgo.autoHiddenIds.has("s2"), true, "很久之前打开过、此后没再活动的会话仍会正常自动收起");
+
 // 保护名单：当前会话、运行中、等我答的会话再久也不收起
 const staleProtected = {
 	...listState,
